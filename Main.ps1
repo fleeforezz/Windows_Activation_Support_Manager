@@ -251,6 +251,29 @@ function Format-CID {
     return $groups -join "-"
 }
 
+function Format-IID {
+
+    param([string]$IID)
+
+    $clean = ($IID -replace '[\s-]', '')
+
+    if ($clean -match '^\d{63}$') {
+        $groups = for ($i = 0; $i -lt 63; $i += 7) {
+            $clean.Substring($i, 7)
+        }
+        return $groups -join "-"
+    }
+
+    if ($clean -match '^\d{54}$') {
+        $groups = for ($i = 0; $i -lt 54; $i += 6) {
+            $clean.Substring($i, 6)
+        }
+        return $groups -join "-"
+    }
+
+    return $IID
+}
+
 # ============================================================
 # 8. WINDOWS LICENSE INFORMATION
 # ============================================================
@@ -346,7 +369,165 @@ function Get-ActivationStatus {
 }
 
 # ============================================================
-# 10. APPLY CONFIRMATION ID
+# 10. INSTALLATION ID & PRODUCT KEY HELPERS
+# ============================================================
+
+function Get-LicenseErrorHex {
+
+    param($License)
+
+    try {
+        if ($null -ne $License -and $null -ne $License.PSObject.Properties["LicenseStatusReason"]) {
+            $reason = $License.LicenseStatusReason
+            if ($null -ne $reason -and [int64]$reason -ne 0) {
+                $unsigned = [uint32]([int64]$reason -band 0xFFFFFFFFL)
+                return ("0x{0:X8}" -f $unsigned)
+            }
+        }
+    }
+    catch {
+        Write-Log "Unable to parse LicenseStatusReason: $($_.Exception.Message)" "WARNING"
+    }
+
+    return $null
+}
+
+function Get-CurrentInstallationID {
+
+    $licenses = @(Get-WindowsLicense)
+
+    foreach ($license in $licenses) {
+        $errorHex = Get-LicenseErrorHex -License $license
+        if ($errorHex -eq "0xC004F211") {
+            return [PSCustomObject]@{
+                Success        = $false
+                InstallationID = $null
+                ErrorCode      = "0xC004F211"
+                ErrorMessage   = "Windows reported that the hardware of your device has changed (0xC004F211)."
+            }
+        }
+    }
+
+    foreach ($license in $licenses) {
+        if ($null -ne $license.PSObject.Properties["OfflineInstallationId"] -and
+            ![string]::IsNullOrWhiteSpace($license.OfflineInstallationId)) {
+            $iid = ($license.OfflineInstallationId -replace '[\s-]', '')
+            if ($iid -match '^\d+$') {
+                return [PSCustomObject]@{
+                    Success        = $true
+                    InstallationID = $iid
+                    ErrorCode      = $null
+                    ErrorMessage   = $null
+                }
+            }
+        }
+    }
+
+    # Fallback to slmgr.vbs /dti
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $dtiOutput = & $script:CscriptPath //Nologo $script:SlmgrPath /dti 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    $outputText = ($dtiOutput | Out-String)
+
+    if ($outputText -match '0xC004F211' -or $outputText -match 'C004F211') {
+        return [PSCustomObject]@{
+            Success        = $false
+            InstallationID = $null
+            ErrorCode      = "0xC004F211"
+            ErrorMessage   = "Windows reported that the hardware of your device has changed (0xC004F211)."
+        }
+    }
+
+    if ($exitCode -eq 0 -and $outputText -match '(\d{54,63})') {
+        return [PSCustomObject]@{
+            Success        = $true
+            InstallationID = $Matches[1]
+            ErrorCode      = $null
+            ErrorMessage   = $null
+        }
+    }
+
+    return [PSCustomObject]@{
+        Success        = $false
+        InstallationID = $null
+        ErrorCode      = $null
+        ErrorMessage   = if (![string]::IsNullOrWhiteSpace($outputText)) { $outputText.Trim() } else { "Unable to retrieve Installation ID." }
+    }
+}
+
+function Read-ProductKey {
+
+    Write-Host ""
+    Write-Host "NEW PRODUCT KEY INPUT" -ForegroundColor Cyan
+    Write-Host "--------------------------------------------"
+    Write-Host "Enter your 25-character Windows Product Key"
+    Write-Host "(e.g. XXXXX-XXXXX-XXXXX-XXXXX-XXXXX)."
+    Write-Host "Leave empty and press Enter to cancel."
+    Write-Host ""
+
+    while ($true) {
+        $rawInput = Read-Host "Product Key"
+
+        if ([string]::IsNullOrWhiteSpace($rawInput)) {
+            Write-Host "Product Key input cancelled." -ForegroundColor Yellow
+            return $null
+        }
+
+        $cleanKey = ($rawInput -replace '[\s-]', '').ToUpperInvariant()
+
+        if ($cleanKey -match '^[A-Z0-9]{25}$') {
+            $groups = for ($i = 0; $i -lt 25; $i += 5) {
+                $cleanKey.Substring($i, 5)
+            }
+            return ($groups -join "-")
+        }
+
+        Write-Host "Invalid Product Key format. Please enter 25 alphanumeric characters." -ForegroundColor Red
+    }
+}
+
+function Install-ProductKey {
+
+    param([string]$ProductKey)
+
+    $maskedKey = "XXXXX-XXXXX-XXXXX-XXXXX-$($ProductKey.Substring($ProductKey.Length - 5, 5))"
+
+    Write-Host ""
+    Write-Host "Installing new Product Key ($maskedKey)..." -ForegroundColor Yellow
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $ipkOutput = & $script:CscriptPath //Nologo $script:SlmgrPath /ipk $ProductKey 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    foreach ($line in $ipkOutput) {
+        Write-Host $line
+    }
+
+    if ($exitCode -ne 0) {
+        Write-Host "Failed to install Product Key (Exit code: $exitCode)." -ForegroundColor Red
+        Write-Log "SLMGR /ipk failed for $maskedKey. Exit code: $exitCode" "ERROR"
+        return $false
+    }
+
+    Write-Log "SLMGR /ipk completed for $maskedKey."
+    return $true
+}
+
+# ============================================================
+# 11. APPLY CONFIRMATION ID
 # ============================================================
 
 function Invoke-WindowsActivation {
@@ -367,6 +548,64 @@ function Invoke-WindowsActivation {
     if (!(Test-Path $script:SlmgrPath)) {
         Write-Host "SLMGR not found." -ForegroundColor Red
         return
+    }
+
+    Write-Host ""
+    Write-Host "Retrieving current Installation ID (IID)..." -ForegroundColor Yellow
+
+    $iidResult = Get-CurrentInstallationID
+
+    if ($iidResult.ErrorCode -eq "0xC004F211") {
+
+        Write-Host ""
+        Write-Host "ERROR 0xC004F211 DETECTED" -ForegroundColor Red
+        Write-Host $iidResult.ErrorMessage -ForegroundColor Yellow
+        Write-Host "Please enter a new Product Key to generate a new Installation ID." -ForegroundColor Yellow
+
+        Write-Log "Hardware change error 0xC004F211 detected before IID retrieval." "WARNING"
+
+        $newProductKey = Read-ProductKey
+        if ($null -eq $newProductKey) {
+            return
+        }
+
+        $installed = Install-ProductKey -ProductKey $newProductKey
+        $newProductKey = $null
+
+        if (-not $installed) {
+            return
+        }
+
+        Write-Host ""
+        Write-Host "Retrieving Installation ID (IID) for the new Product Key..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+
+        $iidResult = Get-CurrentInstallationID
+    }
+
+    if ($iidResult.Success -and ![string]::IsNullOrWhiteSpace($iidResult.InstallationID)) {
+
+        $formattedIID = Format-IID -IID $iidResult.InstallationID
+
+        Write-Host ""
+        Write-Host "Current Installation ID (IID):" -ForegroundColor Green
+        Write-Host "  Raw     : $($iidResult.InstallationID)" -ForegroundColor Cyan
+        if ($formattedIID -ne $iidResult.InstallationID) {
+            Write-Host "  Grouped : $formattedIID" -ForegroundColor Cyan
+        }
+
+        Write-Log "Installation ID retrieved successfully."
+    }
+    else {
+
+        Write-Host ""
+        Write-Host "Warning: $($iidResult.ErrorMessage)" -ForegroundColor Yellow
+        Write-Log "IID retrieval issue: $($iidResult.ErrorMessage)" "WARNING"
+
+        if ($iidResult.ErrorCode -eq "0xC004F211") {
+            Write-Host "Error 0xC004F211 persists. Cannot proceed without a valid IID." -ForegroundColor Red
+            return
+        }
     }
 
     $cid = Read-CID
@@ -568,7 +807,30 @@ function Show-Menu {
 }
 
 # ============================================================
-# 14. MAIN APPLICATION
+# 14. CLEANUP TRACES
+# ============================================================
+
+function Remove-ApplicationTraces {
+
+    try {
+        $currentLocation = (Get-Location).Path
+        if ($currentLocation.StartsWith($script:RootPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Set-Location -Path $env:TEMP
+        }
+
+        if (Test-Path $script:RootPath) {
+            Remove-Item -Path $script:RootPath -Recurse -Force
+        }
+
+        Write-Host "Application traces removed from device." -ForegroundColor Gray
+    }
+    catch {
+        Write-Warning "Unable to remove all application traces: $($_.Exception.Message)"
+    }
+}
+
+# ============================================================
+# 15. MAIN APPLICATION
 # ============================================================
 
 function Start-Application {
@@ -611,6 +873,7 @@ function Start-Application {
                     -ForegroundColor Green
 
                 Write-Log "Application closed."
+                Remove-ApplicationTraces
             }
 
             default {
