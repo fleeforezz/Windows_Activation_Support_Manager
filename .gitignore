@@ -1,0 +1,13 @@
+# Runtime data
+data/
+logs/
+
+# Powershell
+*.ps1xml
+
+# Temporary files
+*.tmp
+*.bak
+
+# Local configuration
+config/local.settings.json
