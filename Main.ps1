@@ -151,18 +151,9 @@ function Save-History {
 
 function Read-CID {
 
-    Write-Host ""
-    Write-Host "CONFIRMATION ID INPUT" -ForegroundColor Cyan
-    Write-Host "--------------------------------------------"
-    Write-Host "Enter or paste your 48-digit Confirmation ID."
-    Write-Host "Hyphens and spaces are accepted."
-    Write-Host "Auto-submit after 48 digits."
-    Write-Host "Press ESC to cancel."
-    Write-Host ""
-
     $cid = ""
 
-    Write-Host "CID: " -NoNewline -ForegroundColor Yellow
+    Write-Host "CID (48 digits, ESC to cancel): " -NoNewline -ForegroundColor Yellow
 
     while ($cid.Length -lt 48) {
 
@@ -226,8 +217,6 @@ function Read-CID {
         Write-Host "Invalid CID." -ForegroundColor Red
         return $null
     }
-
-    Write-Host "CID received successfully!" -ForegroundColor Green
 
     return $cid
 }
@@ -329,11 +318,6 @@ function Get-WindowsLicense {
 
 function Get-ActivationStatus {
 
-    Clear-Host
-
-    Write-Host "WINDOWS ACTIVATION STATUS" -ForegroundColor Cyan
-    Write-Host "============================================"
-
     $licenses = @(Get-WindowsLicense)
 
     if ($licenses.Count -eq 0) {
@@ -386,9 +370,6 @@ function Get-ActivationStatus {
             }
         }
     }
-
-    Write-Host ""
-    Write-Host "============================================"
 }
 
 # ============================================================
@@ -487,16 +468,8 @@ function Get-CurrentInstallationID {
 
 function Read-ProductKey {
 
-    Write-Host ""
-    Write-Host "NEW PRODUCT KEY INPUT" -ForegroundColor Cyan
-    Write-Host "--------------------------------------------"
-    Write-Host "Enter your 25-character Windows Product Key"
-    Write-Host "(e.g. XXXXX-XXXXX-XXXXX-XXXXX-XXXXX)."
-    Write-Host "Leave empty and press Enter to cancel."
-    Write-Host ""
-
     while ($true) {
-        $rawInput = Read-Host "Product Key"
+        $rawInput = Read-Host "New Product Key (XXXXX-XXXXX-XXXXX-XXXXX-XXXXX, Enter to cancel)"
 
         if ([string]::IsNullOrWhiteSpace($rawInput)) {
             Write-Host "Product Key input cancelled." -ForegroundColor Yellow
@@ -555,11 +528,6 @@ function Install-ProductKey {
 
 function Invoke-WindowsActivation {
 
-    Clear-Host
-
-    Write-Host "WINDOWS OFFLINE ACTIVATION" -ForegroundColor Cyan
-    Write-Host "============================================"
-
     if (!(Test-Administrator)) {
 
         Write-Host "Administrator privileges required." `
@@ -580,10 +548,8 @@ function Invoke-WindowsActivation {
 
     if ($iidResult.ErrorCode -eq "0xC004F211") {
 
-        Write-Host ""
-        Write-Host "ERROR 0xC004F211 DETECTED" -ForegroundColor Red
-        Write-Host $iidResult.ErrorMessage -ForegroundColor Yellow
-        Write-Host "Please enter a new Product Key to generate a new Installation ID." -ForegroundColor Yellow
+        Write-Host "Error 0xC004F211: $($iidResult.ErrorMessage)" -ForegroundColor Red
+        Write-Host "A new Product Key is required to retrieve a new IID." -ForegroundColor Yellow
 
         Write-Log "Hardware change error 0xC004F211 detected before IID retrieval." "WARNING"
 
@@ -608,18 +574,11 @@ function Invoke-WindowsActivation {
 
     if ($iidResult.Success -and ![string]::IsNullOrWhiteSpace($iidResult.InstallationID)) {
 
-        $formattedIID = Format-IID -IID $iidResult.InstallationID
+        Write-Host "IID: $($iidResult.InstallationID)" -ForegroundColor Cyan
 
-        Write-Host ""
-        Write-Host "Current Installation ID (IID):" -ForegroundColor Green
-        Write-Host "  Raw     : $($iidResult.InstallationID)" -ForegroundColor Cyan
-        if ($formattedIID -ne $iidResult.InstallationID) {
-            Write-Host "  Grouped : $formattedIID" -ForegroundColor Cyan
+        if (Copy-ToClipboard -Text $iidResult.InstallationID) {
+            Write-Host "IID copied to clipboard." -ForegroundColor Green
         }
-
-        # if (Copy-ToClipboard -Text $iidResult.InstallationID) {
-        #     Write-Host "  (IID copied to clipboard automatically)" -ForegroundColor Green
-        # }
 
         Write-Log "Installation ID retrieved successfully."
     }
@@ -641,12 +600,6 @@ function Invoke-WindowsActivation {
         return
     }
 
-    $formattedCID = Format-CID $cid
-
-    Write-Host ""
-    Write-Host "Confirmation ID: $formattedCID" -ForegroundColor Cyan
-
-    Write-Host ""
     Write-Host "Applying Confirmation ID..." -ForegroundColor Yellow
 
     try {
@@ -732,11 +685,6 @@ function Invoke-WindowsActivation {
 
 function Show-History {
 
-    Clear-Host
-
-    Write-Host "ACTIVATION HISTORY" -ForegroundColor Cyan
-    Write-Host "============================================"
-
     try {
 
         $raw = Get-Content $script:HistoryFile -Raw
@@ -771,11 +719,6 @@ function Show-History {
 
 function Show-SystemInformation {
 
-    Clear-Host
-
-    Write-Host "SYSTEM INFORMATION" -ForegroundColor Cyan
-    Write-Host "============================================"
-
     try {
 
         $os = Get-CimInstance Win32_OperatingSystem
@@ -804,33 +747,8 @@ function Show-SystemInformation {
 
 function Show-Menu {
 
-    Clear-Host
-
     Write-Host ""
-    Write-Host "============================================" -ForegroundColor Cyan
-    Write-Host "   WINDOWS ACTIVATION SUPPORT MANAGER" -ForegroundColor Cyan
-    Write-Host "============================================" -ForegroundColor Cyan
-
-    Write-Host " Version : $script:AppVersion"
-    Write-Host " Computer: $env:COMPUTERNAME"
-
-    if (Test-Administrator) {
-        Write-Host " Privilege: Administrator" -ForegroundColor Green
-    }
-    else {
-        Write-Host " Privilege: Standard User" -ForegroundColor Yellow
-    }
-
-    Write-Host "--------------------------------------------"
-
-    Write-Host "[1] Apply Confirmation ID"
-    Write-Host "[2] Check Activation Status"
-    Write-Host "[3] View Activation History"
-    Write-Host "[4] System Information"
-    Write-Host "[5] Exit"
-
-    Write-Host "============================================"
-    Write-Host ""
+    Write-Host "[1] Apply Confirmation ID  [2] Status  [3] History  [4] System Info  [5] Exit" -ForegroundColor Cyan
 }
 
 # ============================================================
@@ -876,38 +794,28 @@ function Start-Application {
 
             "1" {
                 Invoke-WindowsActivation
-                Read-Host "`nPress Enter to continue" | Out-Null
             }
 
             "2" {
                 Get-ActivationStatus
-                Read-Host "`nPress Enter to continue" | Out-Null
             }
 
             "3" {
                 Show-History
-                Read-Host "`nPress Enter to continue" | Out-Null
             }
 
             "4" {
                 Show-SystemInformation
-                Read-Host "`nPress Enter to continue" | Out-Null
             }
 
             "5" {
-                Write-Host ""
-                Write-Host "Thank you for using $script:AppName." `
-                    -ForegroundColor Green
-
+                Write-Host "Exiting..." -ForegroundColor Green
                 Write-Log "Application closed."
                 Remove-ApplicationTraces
             }
 
             default {
-                Write-Host "Invalid option. Try again." `
-                    -ForegroundColor Red
-
-                Start-Sleep -Seconds 1
+                Write-Host "Invalid option." -ForegroundColor Red
             }
         }
 

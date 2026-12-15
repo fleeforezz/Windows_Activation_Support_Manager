@@ -16,13 +16,6 @@ $InstallPath = Join-Path $env:ProgramData "WindowsActivationSupportManager"
 $MainScript = Join-Path $InstallPath "Main.ps1"
 
 try {
-    Clear-Host
-
-    Write-Host "============================================" -ForegroundColor Cyan
-    Write-Host " WINDOWS ACTIVATION SUPPORT MANAGER" -ForegroundColor Cyan
-    Write-Host " BOOTSTRAP v1.1.0" -ForegroundColor Gray
-    Write-Host "============================================" -ForegroundColor Cyan
-
     # Administrator check
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -75,11 +68,7 @@ try {
 
 }
 catch {
-    Write-Host "`n============================================" -ForegroundColor Red
-    Write-Host " APPLICATION ERROR" -ForegroundColor Red
-    Write-Host "============================================" -ForegroundColor Red
-
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host "`nError: $($_.Exception.Message)" -ForegroundColor Red
 
     exit 1
 }
