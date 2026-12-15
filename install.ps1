@@ -70,8 +70,8 @@ try {
     # Execute
     Write-Host "[3/3] Starting application..." -ForegroundColor Yellow
 
-    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-    & $MainScript
+    $scriptContent = Get-Content -Path $MainScript -Raw -Encoding UTF8
+    Invoke-Expression $scriptContent
 
 }
 catch {
