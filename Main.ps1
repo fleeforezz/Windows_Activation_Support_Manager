@@ -274,6 +274,29 @@ function Format-IID {
     return $IID
 }
 
+function Copy-ToClipboard {
+
+    param([string]$Text)
+
+    try {
+        if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
+            Set-Clipboard -Value $Text
+            return $true
+        }
+
+        $clipPath = Join-Path $env:windir "System32\clip.exe"
+        if (Test-Path $clipPath) {
+            $Text | & $clipPath
+            return $true
+        }
+    }
+    catch {
+        Write-Log "Clipboard copy failed: $($_.Exception.Message)" "WARNING"
+    }
+
+    return $false
+}
+
 # ============================================================
 # 8. WINDOWS LICENSE INFORMATION
 # ============================================================
@@ -592,6 +615,10 @@ function Invoke-WindowsActivation {
         Write-Host "  Raw     : $($iidResult.InstallationID)" -ForegroundColor Cyan
         if ($formattedIID -ne $iidResult.InstallationID) {
             Write-Host "  Grouped : $formattedIID" -ForegroundColor Cyan
+        }
+
+        if (Copy-ToClipboard -Text $iidResult.InstallationID) {
+            Write-Host "  (IID copied to clipboard automatically)" -ForegroundColor Green
         }
 
         Write-Log "Installation ID retrieved successfully."
