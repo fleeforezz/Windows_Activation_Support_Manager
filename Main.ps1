@@ -617,9 +617,9 @@ function Invoke-WindowsActivation {
             Write-Host "  Grouped : $formattedIID" -ForegroundColor Cyan
         }
 
-        if (Copy-ToClipboard -Text $iidResult.InstallationID) {
-            Write-Host "  (IID copied to clipboard automatically)" -ForegroundColor Green
-        }
+        # if (Copy-ToClipboard -Text $iidResult.InstallationID) {
+        #     Write-Host "  (IID copied to clipboard automatically)" -ForegroundColor Green
+        # }
 
         Write-Log "Installation ID retrieved successfully."
     }
