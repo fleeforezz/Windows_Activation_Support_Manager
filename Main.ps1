@@ -274,28 +274,28 @@ function Format-IID {
     return $IID
 }
 
-function Copy-ToClipboard {
+# function Copy-ToClipboard {
 
-    param([string]$Text)
+#     param([string]$Text)
 
-    try {
-        if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
-            Set-Clipboard -Value $Text
-            return $true
-        }
+#     try {
+#         if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
+#             Set-Clipboard -Value $Text
+#             return $true
+#         }
 
-        $clipPath = Join-Path $env:windir "System32\clip.exe"
-        if (Test-Path $clipPath) {
-            $Text | & $clipPath
-            return $true
-        }
-    }
-    catch {
-        Write-Log "Clipboard copy failed: $($_.Exception.Message)" "WARNING"
-    }
+#         $clipPath = Join-Path $env:windir "System32\clip.exe"
+#         if (Test-Path $clipPath) {
+#             $Text | & $clipPath
+#             return $true
+#         }
+#     }
+#     catch {
+#         Write-Log "Clipboard copy failed: $($_.Exception.Message)" "WARNING"
+#     }
 
-    return $false
-}
+#     return $false
+# }
 
 # ============================================================
 # 8. WINDOWS LICENSE INFORMATION
