@@ -1030,7 +1030,12 @@ function Show-SystemInformation {
 function Show-Menu {
 
     Write-Host ""
-    Write-Host "[1] Windows (IID & CID)  [2] Office (IID & CID)  [3] Status  [4] History  [5] System Info  [6] Exit" -ForegroundColor Cyan
+    Write-Host "[1] Windows (IID & CID)" -ForegroundColor Cyan
+    Write-Host "[2] Office (IID & CID)" -ForegroundColor Cyan
+    Write-Host "[3] Status" -ForegroundColor Cyan
+    Write-Host "[4] History" -ForegroundColor Cyan
+    Write-Host "[5] System Info" -ForegroundColor Cyan
+    Write-Host "[6] Exit" -ForegroundColor Cyan
 }
 
 # ============================================================
