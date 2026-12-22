@@ -268,19 +268,31 @@ function Format-IID {
 # 8. WINDOWS & OFFICE LICENSE INFORMATION
 # ============================================================
 
+function Get-SoftwareLicensingProducts {
+
+    param(
+        [string]$ApplicationID,
+        [switch]$IncludeIID
+    )
+
+    $properties = @("Name", "Description", "PartialProductKey", "LicenseStatus", "LicenseStatusReason")
+    if ($IncludeIID) {
+        $properties += "OfflineInstallationId"
+    }
+
+    return @(
+        Get-CimInstance -ClassName SoftwareLicensingProduct `
+            -Filter "ApplicationID='$ApplicationID' AND PartialProductKey IS NOT NULL" `
+            -Property $properties
+    )
+}
+
 function Get-WindowsLicense {
 
+    param([switch]$IncludeIID)
+
     try {
-
-        $licenses = @(
-            Get-CimInstance -ClassName SoftwareLicensingProduct |
-                Where-Object {
-                    $_.ApplicationID -eq $script:WindowsApplicationID -and
-                    $_.PartialProductKey
-                }
-        )
-
-        return $licenses
+        return @(Get-SoftwareLicensingProducts -ApplicationID $script:WindowsApplicationID -IncludeIID:$IncludeIID)
     }
     catch {
 
@@ -292,17 +304,12 @@ function Get-WindowsLicense {
 
 function Get-OfficeLicense {
 
+    param([switch]$IncludeIID)
+
     $licenses = @()
 
     try {
-        $sppLicenses = @(
-            Get-CimInstance -ClassName SoftwareLicensingProduct |
-                Where-Object {
-                    $_.ApplicationID -eq $script:OfficeApplicationID -and
-                    $_.PartialProductKey
-                }
-        )
-        $licenses += $sppLicenses
+        $licenses += @(Get-SoftwareLicensingProducts -ApplicationID $script:OfficeApplicationID -IncludeIID:$IncludeIID)
     }
     catch {
         Write-Log "Office SPP query failed: $($_.Exception.Message)" "WARNING"
@@ -310,9 +317,16 @@ function Get-OfficeLicense {
 
     if ($licenses.Count -eq 0) {
         try {
+            $properties = @("Name", "Description", "PartialProductKey", "LicenseStatus", "LicenseStatusReason")
+            if ($IncludeIID) {
+                $properties += "OfflineInstallationId"
+            }
+
             $osppLicenses = @(
-                Get-CimInstance -ClassName OfficeSoftwareProtectionProduct -ErrorAction Stop |
-                    Where-Object { $_.PartialProductKey }
+                Get-CimInstance -ClassName OfficeSoftwareProtectionProduct `
+                    -Filter "PartialProductKey IS NOT NULL" `
+                    -Property $properties `
+                    -ErrorAction Stop
             )
             $licenses += $osppLicenses
         }
@@ -473,7 +487,7 @@ function Get-InstallationIDFromLicenses {
 
 function Get-CurrentInstallationID {
 
-    $licenses = @(Get-WindowsLicense)
+    $licenses = @(Get-WindowsLicense -IncludeIID)
     $fromLicenses = Get-InstallationIDFromLicenses -Licenses $licenses -ProductLabel "Windows"
     if ($null -ne $fromLicenses) {
         return $fromLicenses
@@ -520,7 +534,7 @@ function Get-CurrentInstallationID {
 
 function Get-OfficeInstallationID {
 
-    $licenses = @(Get-OfficeLicense)
+    $licenses = @(Get-OfficeLicense -IncludeIID)
     $fromLicenses = Get-InstallationIDFromLicenses -Licenses $licenses -ProductLabel "Office"
     if ($null -ne $fromLicenses) {
         return $fromLicenses
@@ -676,7 +690,7 @@ function Invoke-WindowsActivation {
 
         Write-Host ""
         Write-Host "Retrieving Installation ID (IID) for the new Product Key..." -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 1
 
         $iidResult = Get-CurrentInstallationID
     }
@@ -737,7 +751,7 @@ function Invoke-WindowsActivation {
         Write-Host "Command completed. Checking license status..." `
             -ForegroundColor Yellow
 
-        Start-Sleep -Seconds 3
+        Start-Sleep -Milliseconds 500
 
         $licenses = @(Get-WindowsLicense)
 
@@ -860,7 +874,7 @@ function Invoke-OfficeIID {
 
         Write-Host ""
         Write-Host "Retrieving Office Installation ID (IID) for the new Product Key..." -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 1
 
         $iidResult = Get-OfficeInstallationID
     }
@@ -921,7 +935,7 @@ function Invoke-OfficeIID {
         Write-Log "OSPP /actcid and /act completed (Exit code: $actExitCode)."
 
         Write-Host "Checking Office license status..." -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
+        Start-Sleep -Milliseconds 500
 
         $officeLicenses = @(Get-OfficeLicense)
         $licensed = @($officeLicenses | Where-Object { $_.LicenseStatus -eq 1 })
