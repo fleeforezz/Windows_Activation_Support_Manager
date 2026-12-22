@@ -1029,13 +1029,18 @@ function Show-SystemInformation {
 
 function Show-Menu {
 
+    $menuItems = @(
+        [PSCustomObject]@{ Option = 1; Action = "Windows (IID & CID)" }
+        [PSCustomObject]@{ Option = 2; Action = "Office (IID & CID)" }
+        [PSCustomObject]@{ Option = 3; Action = "Status" }
+        [PSCustomObject]@{ Option = 4; Action = "History" }
+        [PSCustomObject]@{ Option = 5; Action = "System Info" }
+        [PSCustomObject]@{ Option = 6; Action = "Exit" }
+    )
+
+    $menuText = ($menuItems | Format-Table -AutoSize | Out-String).TrimEnd()
     Write-Host ""
-    Write-Host "[1] Windows (IID & CID)" -ForegroundColor Cyan
-    Write-Host "[2] Office (IID & CID)" -ForegroundColor Cyan
-    Write-Host "[3] Status" -ForegroundColor Cyan
-    Write-Host "[4] History" -ForegroundColor Cyan
-    Write-Host "[5] System Info" -ForegroundColor Cyan
-    Write-Host "[6] Exit" -ForegroundColor Cyan
+    Write-Host $menuText -ForegroundColor Cyan
 }
 
 # ============================================================
