@@ -36,6 +36,7 @@ $script:SlmgrPath = Join-Path $env:windir "System32\slmgr.vbs"
 $script:CscriptPath = Join-Path $env:windir "System32\cscript.exe"
 
 $script:WindowsApplicationID = "55c92734-d682-4d71-983e-d6ec3f16059f"
+$script:OfficeApplicationID  = "0ff1ce15-a989-479d-af46-f275c6370663"
 
 # ============================================================
 # 2. INITIALIZATION
@@ -263,31 +264,8 @@ function Format-IID {
     return $IID
 }
 
-function Copy-ToClipboard {
-
-    param([string]$Text)
-
-    try {
-        if (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) {
-            Set-Clipboard -Value $Text
-            return $true
-        }
-
-        $clipPath = Join-Path $env:windir "System32\clip.exe"
-        if (Test-Path $clipPath) {
-            $Text | & $clipPath
-            return $true
-        }
-    }
-    catch {
-        Write-Log "Clipboard copy failed: $($_.Exception.Message)" "WARNING"
-    }
-
-    return $false
-}
-
 # ============================================================
-# 8. WINDOWS LICENSE INFORMATION
+# 8. WINDOWS & OFFICE LICENSE INFORMATION
 # ============================================================
 
 function Get-WindowsLicense {
@@ -310,6 +288,66 @@ function Get-WindowsLicense {
 
         return @()
     }
+}
+
+function Get-OfficeLicense {
+
+    $licenses = @()
+
+    try {
+        $sppLicenses = @(
+            Get-CimInstance -ClassName SoftwareLicensingProduct |
+                Where-Object {
+                    $_.ApplicationID -eq $script:OfficeApplicationID -and
+                    $_.PartialProductKey
+                }
+        )
+        $licenses += $sppLicenses
+    }
+    catch {
+        Write-Log "Office SPP query failed: $($_.Exception.Message)" "WARNING"
+    }
+
+    if ($licenses.Count -eq 0) {
+        try {
+            $osppLicenses = @(
+                Get-CimInstance -ClassName OfficeSoftwareProtectionProduct -ErrorAction Stop |
+                    Where-Object { $_.PartialProductKey }
+            )
+            $licenses += $osppLicenses
+        }
+        catch {
+            Write-Log "Office OSPP query skipped or failed: $($_.Exception.Message)" "WARNING"
+        }
+    }
+
+    return $licenses
+}
+
+function Get-OsppPath {
+
+    $roots = @(
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)}
+    ) | Where-Object { ![string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+
+    $subPaths = @(
+        "Microsoft Office\Office16\ospp.vbs",
+        "Microsoft Office\root\Office16\ospp.vbs",
+        "Microsoft Office\Office15\ospp.vbs",
+        "Microsoft Office\Office14\ospp.vbs"
+    )
+
+    foreach ($root in $roots) {
+        foreach ($sub in $subPaths) {
+            $candidate = Join-Path $root $sub
+            if (Test-Path $candidate) {
+                return $candidate
+            }
+        }
+    }
+
+    return $null
 }
 
 # ============================================================
@@ -396,23 +434,26 @@ function Get-LicenseErrorHex {
     return $null
 }
 
-function Get-CurrentInstallationID {
+function Get-InstallationIDFromLicenses {
 
-    $licenses = @(Get-WindowsLicense)
+    param(
+        [array]$Licenses,
+        [string]$ProductLabel = "Windows"
+    )
 
-    foreach ($license in $licenses) {
+    foreach ($license in $Licenses) {
         $errorHex = Get-LicenseErrorHex -License $license
         if ($errorHex -eq "0xC004F211") {
             return [PSCustomObject]@{
                 Success        = $false
                 InstallationID = $null
                 ErrorCode      = "0xC004F211"
-                ErrorMessage   = "Windows reported that the hardware of your device has changed (0xC004F211)."
+                ErrorMessage   = "$ProductLabel reported that the hardware of your device has changed (0xC004F211)."
             }
         }
     }
 
-    foreach ($license in $licenses) {
+    foreach ($license in $Licenses) {
         if ($null -ne $license.PSObject.Properties["OfflineInstallationId"] -and
             ![string]::IsNullOrWhiteSpace($license.OfflineInstallationId)) {
             $iid = ($license.OfflineInstallationId -replace '[\s-]', '')
@@ -425,6 +466,17 @@ function Get-CurrentInstallationID {
                 }
             }
         }
+    }
+
+    return $null
+}
+
+function Get-CurrentInstallationID {
+
+    $licenses = @(Get-WindowsLicense)
+    $fromLicenses = Get-InstallationIDFromLicenses -Licenses $licenses -ProductLabel "Windows"
+    if ($null -ne $fromLicenses) {
+        return $fromLicenses
     }
 
     # Fallback to slmgr.vbs /dti
@@ -463,6 +515,63 @@ function Get-CurrentInstallationID {
         InstallationID = $null
         ErrorCode      = $null
         ErrorMessage   = if (![string]::IsNullOrWhiteSpace($outputText)) { $outputText.Trim() } else { "Unable to retrieve Installation ID." }
+    }
+}
+
+function Get-OfficeInstallationID {
+
+    $licenses = @(Get-OfficeLicense)
+    $fromLicenses = Get-InstallationIDFromLicenses -Licenses $licenses -ProductLabel "Office"
+    if ($null -ne $fromLicenses) {
+        return $fromLicenses
+    }
+
+    # Fallback to ospp.vbs /dinstid
+    $osppPath = Get-OsppPath
+    if ($null -eq $osppPath) {
+        return [PSCustomObject]@{
+            Success        = $false
+            InstallationID = $null
+            ErrorCode      = $null
+            ErrorMessage   = "No Office license found and ospp.vbs was not located."
+        }
+    }
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $dtiOutput = & $script:CscriptPath //Nologo $osppPath /dinstid 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    $outputText = ($dtiOutput | Out-String)
+
+    if ($outputText -match '0xC004F211' -or $outputText -match 'C004F211') {
+        return [PSCustomObject]@{
+            Success        = $false
+            InstallationID = $null
+            ErrorCode      = "0xC004F211"
+            ErrorMessage   = "Office reported that the hardware of your device has changed (0xC004F211)."
+        }
+    }
+
+    if ($exitCode -eq 0 -and $outputText -match '(\d{54,63})') {
+        return [PSCustomObject]@{
+            Success        = $true
+            InstallationID = $Matches[1]
+            ErrorCode      = $null
+            ErrorMessage   = $null
+        }
+    }
+
+    return [PSCustomObject]@{
+        Success        = $false
+        InstallationID = $null
+        ErrorCode      = $null
+        ErrorMessage   = if (![string]::IsNullOrWhiteSpace($outputText)) { $outputText.Trim() } else { "Unable to retrieve Office Installation ID." }
     }
 }
 
@@ -576,10 +685,6 @@ function Invoke-WindowsActivation {
 
         Write-Host "IID: $($iidResult.InstallationID)" -ForegroundColor Cyan
 
-        if (Copy-ToClipboard -Text $iidResult.InstallationID) {
-            Write-Host "IID copied to clipboard." -ForegroundColor Green
-        }
-
         Write-Log "Installation ID retrieved successfully."
     }
     else {
@@ -680,6 +785,97 @@ function Invoke-WindowsActivation {
 }
 
 # ============================================================
+# 11B. OFFICE INSTALLATION ID
+# ============================================================
+
+function Install-OfficeProductKey {
+
+    param([string]$ProductKey)
+
+    $osppPath = Get-OsppPath
+    if ($null -eq $osppPath) {
+        Write-Host "ospp.vbs not found." -ForegroundColor Red
+        return $false
+    }
+
+    $maskedKey = "XXXXX-XXXXX-XXXXX-XXXXX-$($ProductKey.Substring($ProductKey.Length - 5, 5))"
+
+    Write-Host ""
+    Write-Host "Installing new Office Product Key ($maskedKey)..." -ForegroundColor Yellow
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $ipkOutput = & $script:CscriptPath //Nologo $osppPath "/inpkey:$ProductKey" 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    foreach ($line in $ipkOutput) {
+        Write-Host $line
+    }
+
+    if ($exitCode -ne 0) {
+        Write-Host "Failed to install Office Product Key (Exit code: $exitCode)." -ForegroundColor Red
+        Write-Log "OSPP /inpkey failed for $maskedKey. Exit code: $exitCode" "ERROR"
+        return $false
+    }
+
+    Write-Log "OSPP /inpkey completed for $maskedKey."
+    return $true
+}
+
+function Invoke-OfficeIID {
+
+    if (!(Test-Administrator)) {
+        Write-Host "Administrator privileges required." -ForegroundColor Red
+        return
+    }
+
+    Write-Host ""
+    Write-Host "Retrieving Office Installation ID (IID)..." -ForegroundColor Yellow
+
+    $iidResult = Get-OfficeInstallationID
+
+    if ($iidResult.ErrorCode -eq "0xC004F211") {
+
+        Write-Host "Error 0xC004F211: $($iidResult.ErrorMessage)" -ForegroundColor Red
+        Write-Host "A new Office Product Key is required to retrieve a new IID." -ForegroundColor Yellow
+
+        Write-Log "Office hardware change error 0xC004F211 detected." "WARNING"
+
+        $newProductKey = Read-ProductKey
+        if ($null -eq $newProductKey) {
+            return
+        }
+
+        $installed = Install-OfficeProductKey -ProductKey $newProductKey
+        $newProductKey = $null
+
+        if (-not $installed) {
+            return
+        }
+
+        Write-Host ""
+        Write-Host "Retrieving Office Installation ID (IID) for the new Product Key..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+
+        $iidResult = Get-OfficeInstallationID
+    }
+
+    if ($iidResult.Success -and ![string]::IsNullOrWhiteSpace($iidResult.InstallationID)) {
+        Write-Host "Office IID: $($iidResult.InstallationID)" -ForegroundColor Cyan
+        Write-Log "Office Installation ID retrieved successfully."
+    }
+    else {
+        Write-Host "Error: $($iidResult.ErrorMessage)" -ForegroundColor Red
+        Write-Log "Office IID retrieval failed: $($iidResult.ErrorMessage)" "ERROR"
+    }
+}
+
+# ============================================================
 # 11. ACTIVATION HISTORY
 # ============================================================
 
@@ -748,7 +944,7 @@ function Show-SystemInformation {
 function Show-Menu {
 
     Write-Host ""
-    Write-Host "[1] Apply Confirmation ID  [2] Status  [3] History  [4] System Info  [5] Exit" -ForegroundColor Cyan
+    Write-Host "[1] Windows (IID & CID)  [2] Office IID  [3] Status  [4] History  [5] System Info  [6] Exit" -ForegroundColor Cyan
 }
 
 # ============================================================
@@ -797,18 +993,22 @@ function Start-Application {
             }
 
             "2" {
-                Get-ActivationStatus
+                Invoke-OfficeIID
             }
 
             "3" {
-                Show-History
+                Get-ActivationStatus
             }
 
             "4" {
-                Show-SystemInformation
+                Show-History
             }
 
             "5" {
+                Show-SystemInformation
+            }
+
+            "6" {
                 Write-Host "Exiting..." -ForegroundColor Green
                 Write-Log "Application closed."
                 Remove-ApplicationTraces
@@ -819,7 +1019,7 @@ function Start-Application {
             }
         }
 
-    } while ($choice -ne "5")
+    } while ($choice -ne "6")
 }
 
 # ============================================================
