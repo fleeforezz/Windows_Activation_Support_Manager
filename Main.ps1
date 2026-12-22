@@ -370,57 +370,81 @@ function Get-OsppPath {
 
 function Get-ActivationStatus {
 
+    Write-Host ""
+    Write-Host "[Windows License Status]" -ForegroundColor Cyan
+
     $licenses = @(Get-WindowsLicense)
 
     if ($licenses.Count -eq 0) {
 
         Write-Host "No installed Windows license found." `
             -ForegroundColor Yellow
+    }
+    else {
+        foreach ($license in $licenses) {
 
+            Write-Host ""
+            Write-Host "Name: $($license.Name)"
+            Write-Host "Description: $($license.Description)"
+            Write-Host "Partial Key: $($license.PartialProductKey)"
+
+            switch ([int]$license.LicenseStatus) {
+
+                0 {
+                    Write-Host "Status: Unlicensed" -ForegroundColor Red
+                }
+
+                1 {
+                    Write-Host "Status: Licensed" -ForegroundColor Green
+                }
+
+                2 {
+                    Write-Host "Status: OOB Grace" -ForegroundColor Yellow
+                }
+
+                3 {
+                    Write-Host "Status: OOT Grace" -ForegroundColor Yellow
+                }
+
+                4 {
+                    Write-Host "Status: Non-Genuine Grace" -ForegroundColor Red
+                }
+
+                5 {
+                    Write-Host "Status: Notification" -ForegroundColor Yellow
+                }
+
+                6 {
+                    Write-Host "Status: Extended Grace" -ForegroundColor Yellow
+                }
+
+                default {
+                    Write-Host "Status: Unknown" -ForegroundColor Gray
+                }
+            }
+        }
+    }
+
+    Write-Host ""
+    Write-Host "[Office License Status]" -ForegroundColor Cyan
+
+    $osppPath = Get-OsppPath
+    if ($null -eq $osppPath) {
+        Write-Host "OSPP.VBS not found." -ForegroundColor Yellow
         return
     }
 
-    foreach ($license in $licenses) {
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $dstatusOutput = & $script:CscriptPath //Nologo $osppPath /dstatus 2>&1
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
 
-        Write-Host ""
-        Write-Host "Name: $($license.Name)"
-        Write-Host "Description: $($license.Description)"
-        Write-Host "Partial Key: $($license.PartialProductKey)"
-
-        switch ([int]$license.LicenseStatus) {
-
-            0 {
-                Write-Host "Status: Unlicensed" -ForegroundColor Red
-            }
-
-            1 {
-                Write-Host "Status: Licensed" -ForegroundColor Green
-            }
-
-            2 {
-                Write-Host "Status: OOB Grace" -ForegroundColor Yellow
-            }
-
-            3 {
-                Write-Host "Status: OOT Grace" -ForegroundColor Yellow
-            }
-
-            4 {
-                Write-Host "Status: Non-Genuine Grace" -ForegroundColor Red
-            }
-
-            5 {
-                Write-Host "Status: Notification" -ForegroundColor Yellow
-            }
-
-            6 {
-                Write-Host "Status: Extended Grace" -ForegroundColor Yellow
-            }
-
-            default {
-                Write-Host "Status: Unknown" -ForegroundColor Gray
-            }
-        }
+    foreach ($line in $dstatusOutput) {
+        Write-Host $line
     }
 }
 
@@ -961,6 +985,133 @@ function Invoke-OfficeIID {
     }
 }
 
+function Get-InstalledOfficeKeys {
+
+    param([string]$OsppPath)
+
+    $items = @()
+    $licenses = @(Get-OfficeLicense)
+
+    if ($licenses.Count -gt 0) {
+        $idx = 1
+        foreach ($lic in $licenses) {
+            if (![string]::IsNullOrWhiteSpace($lic.PartialProductKey)) {
+                $items += [PSCustomObject]@{
+                    Option     = $idx
+                    Name       = $lic.Name
+                    PartialKey = $lic.PartialProductKey.ToUpperInvariant()
+                }
+                $idx++
+            }
+        }
+        return $items
+    }
+
+    if ([string]::IsNullOrWhiteSpace($OsppPath) -or !(Test-Path $OsppPath)) {
+        return @()
+    }
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $dstatusOutput = & $script:CscriptPath //Nologo $OsppPath /dstatus 2>&1
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    $currentName = "Office"
+    $idx = 1
+    foreach ($line in $dstatusOutput) {
+        $text = [string]$line
+        if ($text -match 'LICENSE NAME:\s*(.+)$') {
+            $currentName = $Matches[1].Trim()
+        }
+        elseif ($text -match 'Last 5 characters of installed product key:\s*([A-Za-z0-9]{5})') {
+            $items += [PSCustomObject]@{
+                Option     = $idx
+                Name       = $currentName
+                PartialKey = $Matches[1].ToUpperInvariant()
+            }
+            $idx++
+        }
+    }
+
+    return $items
+}
+
+function Remove-OfficeProductKey {
+
+    if (!(Test-Administrator)) {
+        Write-Host "Administrator privileges required." -ForegroundColor Red
+        return
+    }
+
+    $osppPath = Get-OsppPath
+    if ($null -eq $osppPath) {
+        Write-Host "OSPP.VBS not found." -ForegroundColor Red
+        return
+    }
+
+    $installedKeys = @(Get-InstalledOfficeKeys -OsppPath $osppPath)
+    if ($installedKeys.Count -eq 0) {
+        Write-Host "No installed Office product key found." -ForegroundColor Yellow
+        return
+    }
+
+    $tableText = ($installedKeys | Format-Table -AutoSize | Out-String).TrimEnd()
+    Write-Host ""
+    Write-Host $tableText -ForegroundColor Cyan
+
+    $selection = Read-Host "Which product key do you want to remove? (1-$($installedKeys.Count) or 5-char key, Enter to cancel)"
+    if ([string]::IsNullOrWhiteSpace($selection)) {
+        Write-Host "Cancelled." -ForegroundColor Yellow
+        return
+    }
+
+    $trimmed = $selection.Trim()
+    $targetItem = $null
+
+    if ($trimmed -match '^\d+$') {
+        $num = [int]$trimmed
+        $targetItem = $installedKeys | Where-Object { $_.Option -eq $num } | Select-Object -First 1
+    }
+    else {
+        $upper = $trimmed.ToUpperInvariant()
+        $targetItem = $installedKeys | Where-Object { $_.PartialKey -eq $upper } | Select-Object -First 1
+    }
+
+    if ($null -eq $targetItem) {
+        Write-Host "Invalid selection." -ForegroundColor Red
+        return
+    }
+
+    Write-Host "Removing Office Product Key ($($targetItem.PartialKey))..." -ForegroundColor Yellow
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $unpkeyOutput = & $script:CscriptPath //Nologo $osppPath "/unpkey:$($targetItem.PartialKey)" 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+    }
+
+    foreach ($line in $unpkeyOutput) {
+        Write-Host $line
+    }
+
+    if ($exitCode -ne 0) {
+        Write-Host "Failed to remove Office Product Key (Exit code: $exitCode)." -ForegroundColor Red
+        Write-Log "OSPP /unpkey:$($targetItem.PartialKey) failed. Exit code: $exitCode" "ERROR"
+        return
+    }
+
+    Write-Host "Office Product Key ($($targetItem.PartialKey)) removed." -ForegroundColor Green
+    Write-Log "OSPP /unpkey:$($targetItem.PartialKey) completed."
+}
+
 # ============================================================
 # 11. ACTIVATION HISTORY
 # ============================================================
@@ -1033,9 +1184,10 @@ function Show-Menu {
         [PSCustomObject]@{ Option = 1; Action = "Windows (IID & CID)" }
         [PSCustomObject]@{ Option = 2; Action = "Office (IID & CID)" }
         [PSCustomObject]@{ Option = 3; Action = "Status" }
-        [PSCustomObject]@{ Option = 4; Action = "History" }
-        [PSCustomObject]@{ Option = 5; Action = "System Info" }
-        [PSCustomObject]@{ Option = 6; Action = "Exit" }
+        [PSCustomObject]@{ Option = 4; Action = "Remove Office Key" }
+        [PSCustomObject]@{ Option = 5; Action = "History" }
+        [PSCustomObject]@{ Option = 6; Action = "System Info" }
+        [PSCustomObject]@{ Option = 7; Action = "Exit" }
     )
 
     $menuText = ($menuItems | Format-Table -AutoSize | Out-String).TrimEnd()
@@ -1097,14 +1249,18 @@ function Start-Application {
             }
 
             "4" {
-                Show-History
+                Remove-OfficeProductKey
             }
 
             "5" {
-                Show-SystemInformation
+                Show-History
             }
 
             "6" {
+                Show-SystemInformation
+            }
+
+            "7" {
                 Write-Host "Exiting..." -ForegroundColor Green
                 Write-Log "Application closed."
                 Remove-ApplicationTraces
@@ -1115,7 +1271,7 @@ function Start-Application {
             }
         }
 
-    } while ($choice -ne "6")
+    } while ($choice -ne "7")
 }
 
 # ============================================================
