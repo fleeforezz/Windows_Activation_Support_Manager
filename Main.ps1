@@ -870,8 +870,80 @@ function Invoke-OfficeIID {
         Write-Log "Office Installation ID retrieved successfully."
     }
     else {
-        Write-Host "Error: $($iidResult.ErrorMessage)" -ForegroundColor Red
-        Write-Log "Office IID retrieval failed: $($iidResult.ErrorMessage)" "ERROR"
+        Write-Host "Warning: $($iidResult.ErrorMessage)" -ForegroundColor Yellow
+        Write-Log "Office IID retrieval issue: $($iidResult.ErrorMessage)" "WARNING"
+
+        if ($iidResult.ErrorCode -eq "0xC004F211") {
+            Write-Host "Error 0xC004F211 persists. Cannot proceed without a valid IID." -ForegroundColor Red
+            return
+        }
+    }
+
+    $osppPath = Get-OsppPath
+    if ($null -eq $osppPath) {
+        Write-Host "ospp.vbs not found." -ForegroundColor Red
+        return
+    }
+
+    $cid = Read-CID
+    if ($null -eq $cid) {
+        return
+    }
+
+    Write-Host "Applying Office Confirmation ID..." -ForegroundColor Yellow
+
+    $previousEAP = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+
+        $cidOutput = & $script:CscriptPath //Nologo $osppPath "/actcid:$cid" 2>&1
+        $cidExitCode = $LASTEXITCODE
+
+        foreach ($line in $cidOutput) {
+            Write-Host $line
+        }
+
+        if ($cidExitCode -ne 0) {
+            Write-Host "OSPP /actcid returned an error (Exit code: $cidExitCode)." -ForegroundColor Red
+            Write-Log "OSPP /actcid failed. Exit code: $cidExitCode" "ERROR"
+            Save-History -CID $cid -Status "OfficeFailed"
+            return
+        }
+
+        Write-Host "Activating Office..." -ForegroundColor Yellow
+        $actOutput = & $script:CscriptPath //Nologo $osppPath "/act" 2>&1
+        $actExitCode = $LASTEXITCODE
+
+        foreach ($line in $actOutput) {
+            Write-Host $line
+        }
+
+        Write-Log "OSPP /actcid and /act completed (Exit code: $actExitCode)."
+
+        Write-Host "Checking Office license status..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+
+        $officeLicenses = @(Get-OfficeLicense)
+        $licensed = @($officeLicenses | Where-Object { $_.LicenseStatus -eq 1 })
+
+        if ($licensed.Count -gt 0) {
+            Write-Host "Office reports Licensed." -ForegroundColor Green
+            Save-History -CID $cid -Status "OfficeLicensed"
+            Write-Log "Office license status verified."
+        }
+        else {
+            Write-Host "CID command completed, but Office license status is not Licensed." -ForegroundColor Yellow
+            Save-History -CID $cid -Status "OfficePendingVerification"
+        }
+    }
+    catch {
+        Write-Host "Office activation error: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Log "Office activation error: $($_.Exception.Message)" "ERROR"
+        Save-History -CID $cid -Status "OfficeError"
+    }
+    finally {
+        $ErrorActionPreference = $previousEAP
+        $cid = $null
     }
 }
 
@@ -944,7 +1016,7 @@ function Show-SystemInformation {
 function Show-Menu {
 
     Write-Host ""
-    Write-Host "[1] Windows (IID & CID)  [2] Office IID  [3] Status  [4] History  [5] System Info  [6] Exit" -ForegroundColor Cyan
+    Write-Host "[1] Windows (IID & CID)  [2] Office (IID & CID)  [3] Status  [4] History  [5] System Info  [6] Exit" -ForegroundColor Cyan
 }
 
 # ============================================================
